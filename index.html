@@ -388,6 +388,24 @@
     padding-top:6px;margin-bottom:10px}
   .topSticky .stepBar{position:static;margin-bottom:6px;padding:0}
   .topSticky .runBar{position:static;top:auto;margin-bottom:0}
+
+  /* ===== 檢測結果工具切換列：全部＋各工具，點選圖面放大到該 ROI ===== */
+  .resultSwitch{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
+  .resultSwitchBtn{display:inline-flex;align-items:center;gap:7px;flex:1 1 auto;
+    justify-content:center;min-height:46px;padding:7px 12px;border-radius:7px;
+    border:1px solid var(--btn-line);font-weight:800;font-size:14.5px;color:var(--ink);
+    background:linear-gradient(180deg,var(--btn-top),var(--btn-bottom));
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.75),0 1px 2px rgba(20,28,38,.25);
+    white-space:nowrap}
+  .resultSwitchBtn[aria-pressed="true"]{
+    background:linear-gradient(180deg,#ffa14d,var(--accent) 55%,var(--accent-dark));
+    border-color:var(--accent-dark);color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.3)}
+  .resultSwitchBtn .rsVerdict{font-size:11.5px;font-weight:900;padding:2px 8px;
+    border-radius:999px;border:1.5px solid currentColor}
+  .resultSwitchBtn .rsVerdict.ok{background:var(--ok-bg);color:var(--ok)}
+  .resultSwitchBtn .rsVerdict.ng{background:var(--ng-bg);color:var(--ng)}
+  .resultSwitchBtn .rsVerdict.none{background:var(--warn-bg);color:var(--warn)}
+  .resultSwitchHint{font-size:12.5px;color:var(--muted);line-height:1.6;margin-bottom:4px}
 </style>
 </head>
 <body>
@@ -145595,6 +145613,10 @@ function verdictText(v){
   return v === "ERROR" ? "失敗" : v === "NONE" ? "未檢出" : v;
 }
 var lastDoneRois = [];
+/* 檢測結果工具切換：resultFocusId=null 為「全部」（數據全列、圖面放大到
+   全部 ROI 聯集）；指定工具時數據只顯示該工具，圖面置中放大到該 ROI
+   （含綠色結果標註）。檢測完成預設回到全部（聯集放大）。 */
+var resultFocusId = null;
 function renderResults(){
   var box = $("resultBox");
   /* 結果分組 = 現有 ROI 的結果 */
@@ -145604,6 +145626,9 @@ function renderResults(){
            ((b.result && b.result._order) || 0);
   });
   lastDoneRois = done;
+  if (resultFocusId !== null &&
+      !done.some(function(r){ return r.id === resultFocusId; }))
+    resultFocusId = null;   /* 指定工具結果已清除（換圖／改 ROI）→ 回全部 */
   if (!done.length){
     var enCount = rois.filter(function(r){ return r.enabled; }).length;
     box.innerHTML = '<h2>檢測結果</h2><div class="resultEmpty">' +
@@ -145620,7 +145645,22 @@ function renderResults(){
       ? "NG" : "NONE";
   var html = '<h2>檢測結果</h2><div class="verdict">' + verdictPill(overall) +
     '<span class="time">共 ' + done.length + ' 個 ROI 結果 · 總處理時間 ' + totalMs + ' ms</span></div>';
-  html += done.map(function(r){
+  /* 工具切換列：全部＋本次檢測各工具/ROI，點選切換圖面放大範圍與數據 */
+  html += '<div class="resultSwitch" role="group" aria-label="切換顯示工具（圖面放大到該工具 ROI）">' +
+    '<button type="button" class="resultSwitchBtn" data-focus="all" aria-pressed="' +
+    (resultFocusId === null) + '">全部</button>' +
+    done.map(function(r){
+      return '<button type="button" class="resultSwitchBtn" data-focus="' + r.id +
+        '" aria-pressed="' + (resultFocusId === r.id) + '">' + esc(r.name) +
+        '<span class="rsVerdict ' +
+        (r.result.verdict === "OK" ? "ok" :
+         r.result.verdict === "NONE" ? "none" : "ng") + '">' +
+        verdictText(r.result.verdict) + "</span></button>";
+    }).join("") + "</div>" +
+    '<div class="resultSwitchHint">點選工具，圖面放大顯示該工具的 ROI 與結果標註，數據只顯示該工具；點「全部」回全部 ROI 聯集範圍。</div>';
+  var shown = resultFocusId === null ? done
+    : done.filter(function(r){ return r.id === resultFocusId; });
+  html += shown.map(function(r){
     var res = r.result;
     return '<div class="roiResult"><div class="roiResultHead">' +
       '<span class="rname">' + esc(r.name) + "</span>" + verdictPill(res.verdict) +
@@ -145631,6 +145671,23 @@ function renderResults(){
   }).join("");
   box.innerHTML = html;
 }
+/* 切換指定工具：數據只顯示該工具，圖面置中放大到該 ROI（含綠色標註）；
+   切回全部：數據全列，圖面放大到全部 ROI 聯集。 */
+function setResultFocus(id){
+  var done = rois.filter(function(r){ return r.result; });
+  var target = id === null ? null
+    : done.filter(function(r){ return r.id === id; })[0] || null;
+  resultFocusId = target ? target.id : null;
+  if (target) selectRoi(target.id);
+  renderResults();
+  zoomToRois(target ? [target] : done);
+  scrollStageIntoView();
+}
+$("resultBox").addEventListener("click", function(e){
+  var btn = e.target.closest ? e.target.closest(".resultSwitchBtn") : null;
+  if (!btn) return;
+  setResultFocus(btn.dataset.focus === "all" ? null : btn.dataset.focus);
+});
 function copyText(text, okMsg){
   function done(){ toast(okMsg || "數值已複製"); }
   if (navigator.clipboard && navigator.clipboard.writeText){
@@ -148426,6 +148483,7 @@ function runRois(list, scope){
       (list.some(function(r){ return r.result.found && r.result.found.length; })
         ? "結果已以綠色標註在圖上，數據可點最上方「3 檢測結果」查看。"
         : "未檢測到項目；請框住目標再執行。"));
+    resultFocusId = null;   /* 檢測完成預設全部：圖面 ROI 聯集放大 */
     drawStage(); renderResults(); renderRoiList(); updateImgInfo();
     /* 執行完成回到圖面看綠色標註，不自動跳檢測結果欄遮住圖；
        若目前停在結果欄，切回檢測範圍設定欄。數據仍可在步驟 3 查看。
