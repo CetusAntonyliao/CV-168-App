@@ -381,7 +381,6 @@
   }
   .pb-safe{padding-bottom:calc(10px + env(safe-area-inset-bottom,0px))}
 </style>
-<script src="robot-loader.js"></script>
 </head>
 <body>
 <div class="wrap">
@@ -144397,6 +144396,82 @@ function drawAnnotations(ctx, ann, lw){
       ctx.moveTo(a.x, a.y - r); ctx.lineTo(a.x, a.y + r);
       ctx.stroke();
       ctx.beginPath(); ctx.arc(a.x, a.y, r * 0.45, 0, Math.PI * 2); ctx.stroke();
+    } else if (a.type === "axes"){
+      /* ModelFinder 找到位置：中心十字＋多個方向箭頭。
+         主箭頭指向模板 0° 方向（模板 +x 軸，隨找到的角度旋轉，
+         角度 0° 時指向右方）並標示「0°」；其餘 90°/180°/270°
+         相對方向箭頭較短、較淡，避免與主箭頭混淆。
+         白色襯底描邊讓箭頭在深／淺底都清楚，又不遮模板輪廓。 */
+      var len = a.len || 80;
+      var baseRad = (a.angle || 0) * Math.PI / 180;
+      var crossR = len * 0.34;
+      var arrow = function(deg, alen, width, alpha){
+        var rad = baseRad + deg * Math.PI / 180;
+        var dx = Math.cos(rad), dy = Math.sin(rad);
+        var tx = a.x + dx * alen, ty = a.y + dy * alen;
+        var head = Math.max(10, Math.min(22, alen * 0.24));
+        var px = -dy, py = dx;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.lineCap = "round"; ctx.lineJoin = "round";
+        /* 白襯底 */
+        ctx.strokeStyle = "rgba(255,255,255,.9)"; ctx.fillStyle = "rgba(255,255,255,.9)";
+        ctx.lineWidth = width + Math.max(2.5, width * 0.9);
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(tx, ty); ctx.stroke();
+        /* 綠色箭桿＋實心箭頭 */
+        ctx.strokeStyle = aColor; ctx.fillStyle = aColor; ctx.lineWidth = width;
+        ctx.beginPath(); ctx.moveTo(a.x, a.y);
+        ctx.lineTo(tx - dx * head * 0.55, ty - dy * head * 0.55); ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(tx, ty);
+        ctx.lineTo(tx - dx * head + px * head * 0.42, ty - dy * head + py * head * 0.42);
+        ctx.lineTo(tx - dx * head - px * head * 0.42, ty - dy * head - py * head * 0.42);
+        ctx.closePath(); ctx.fill();
+        ctx.restore();
+        return { tx: tx, ty: ty, dx: dx, dy: dy };
+      };
+      /* 次要方向先畫，主箭頭最後畫在最上層 */
+      arrow(90, len * 0.62, Math.max(2, annLw * 0.9), 0.55);
+      arrow(180, len * 0.62, Math.max(2, annLw * 0.9), 0.55);
+      arrow(270, len * 0.62, Math.max(2, annLw * 0.9), 0.55);
+      /* 中心十字（水平／垂直，隨模板方向旋轉）＋中心圓 */
+      ctx.save();
+      ctx.lineCap = "round";
+      [0, 90].forEach(function(deg){
+        var rad = baseRad + deg * Math.PI / 180;
+        var dx = Math.cos(rad), dy = Math.sin(rad);
+        ctx.strokeStyle = "rgba(255,255,255,.9)";
+        ctx.lineWidth = Math.max(2, annLw * 1.1) + 2.5;
+        ctx.beginPath();
+        ctx.moveTo(a.x - dx * crossR, a.y - dy * crossR);
+        ctx.lineTo(a.x + dx * crossR, a.y + dy * crossR); ctx.stroke();
+        ctx.strokeStyle = aColor; ctx.lineWidth = Math.max(2, annLw * 1.1);
+        ctx.beginPath();
+        ctx.moveTo(a.x - dx * crossR, a.y - dy * crossR);
+        ctx.lineTo(a.x + dx * crossR, a.y + dy * crossR); ctx.stroke();
+      });
+      ctx.strokeStyle = aColor; ctx.lineWidth = Math.max(2, annLw * 1.1);
+      ctx.beginPath(); ctx.arc(a.x, a.y, crossR * 0.42, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+      var main = arrow(0, len, Math.max(3, annLw * 1.7), 1);
+      /* 「0°」標示在主箭頭尖端外側，白描邊襯托、夾在圖內 */
+      var fs0 = a.fs || annFontSize();
+      ctx.save();
+      ctx.font = "800 " + fs0 + "px \"Microsoft JhengHei\",\"PingFang TC\",Consolas,monospace";
+      var tw0 = ctx.measureText("0°").width;
+      var lx0 = main.tx + main.dx * (fs0 * 0.75);
+      var ly0 = main.ty + main.dy * (fs0 * 0.75);
+      lx0 = Math.max(tw0 / 2 + 2, Math.min(ctx.canvas.width - tw0 / 2 - 2, lx0));
+      ly0 = Math.max(fs0 / 2 + 2, Math.min(ctx.canvas.height - fs0 / 2 - 2, ly0));
+      ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
+      ctx.strokeStyle = "rgba(255,255,255,.92)";
+      ctx.lineWidth = Math.max(2, fs0 * 0.18);
+      ctx.strokeText("0°", lx0, ly0);
+      ctx.fillStyle = aColor;
+      ctx.fillText("0°", lx0, ly0);
+      ctx.restore();
+      ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+      ctx.fillStyle = aColor; ctx.strokeStyle = aColor; ctx.lineWidth = annLw;
     }
     if (a.label){
       /* 標籤：小字綠字、透明底（無底色塊），只用細白描邊襯托可讀性，盡量不蓋原圖；
@@ -145862,12 +145937,15 @@ function preloadEngines(toolType){
   });
 }
 
-/* 一維加強讀取：單次全圖解碼容易漏掉低對比、細條或黑底白條的一維碼
-   （例如測試卡貼紙上的灰底 Code128、卡片右側的反白碼），因此依序多階段重試：
-   全圖 → 固定門檻二值化 → 對比強化（灰階拉伸）→ 重疊分區裁切逐區解碼；
-   若仍未讀到任何一維碼（或未達預期件數），再加反相分區、小分區與縮放重試。
-   各階段座標一律映射回原圖，去重以「同格式同內容且中心接近」判定，
-   不同位置的同內容保留。階段數有上限並設時間預算，不會無上限跑。 */
+/* 完整解碼：單次全圖解碼容易漏掉低對比、細條或黑底白條的一維碼
+   （例如測試卡貼紙上的灰底 Code128、卡片右側的反白碼；料盤標籤細條
+   Code128 在 ROI 原尺寸只讀到部分、放大＋對比強化後才讀齊）。
+   因此不以「已找到一維碼」提前結束：常規三趟後一律再跑完整性階段
+   （放大＋對比強化、重疊分區放大逐區、旋轉搜尋），只有使用者設定
+   預期件數且已達件數才提前結束；仍缺一維／未達預期再加反相與縮小趟。
+   各階段座標一律映射回原圖，去重以「同格式同內容且位置接近」判定
+   （水平／垂直門檻分開），不同位置的同內容保留。
+   階段數有上限並設時間預算，不會無上限跑。 */
 var BC_LINEAR = { Codabar:1, Code39:1, Code93:1, Code128:1, DataBar:1,
   DataBarExpanded:1, DataBarExp:1, DataBarLimited:1, DataBarLtd:1,
   "EAN-8":1, "EAN-13":1, EAN8:1, EAN13:1, ITF:1, ITF14:1,
@@ -145912,6 +145990,24 @@ function bcTileRects(w, h, tile, step){
   starts(h).forEach(function(y){
     starts(w).forEach(function(x){
       rects.push({ x: x, y: y, w: Math.min(tile, w - x), h: Math.min(tile, h - y) });
+    });
+  });
+  return rects;
+}
+/* 矩形重疊分區：每軸分區數依 62% 步進估計（上限 4），起點均勻分布
+   涵蓋兩端，避免尾端出現幾乎重疊的冗餘分區。 */
+function bcTileRects2(w, h, tw, th){
+  function starts(len, tile){
+    if (len <= tile) return [0];
+    var n = Math.min(4, Math.ceil((len - tile) / (tile * 0.62)) + 1);
+    var a = [];
+    for (var i = 0; i < n; i++) a.push(Math.round((len - tile) * i / (n - 1)));
+    return a;
+  }
+  var rects = [];
+  starts(h, th).forEach(function(y){
+    starts(w, tw).forEach(function(x){
+      rects.push({ x: x, y: y, w: tw, h: th });
     });
   });
   return rects;
@@ -146027,19 +146123,18 @@ function runBarcodeFor(roiObj, crop, mapPoint, cropMat){
     : parseInt(roiObj.params.bcCount, 10);
   if (expectCount !== null && isNaN(expectCount)) expectCount = null;
   var expectText = String(roiObj.params.bcExpect || "").trim();
-  /* 適應式加速：tryRotate 是 zxing 最貴的選項（全圖第一趟實測
-     566ms→111ms），ROI 已由使用者框正方向，常規趟次先關閉旋轉搜尋；
-     只有完全讀不到、缺一維碼或未達預期件數時才升級一趟旋轉搜尋，
-     旋轉碼仍讀得到，只是多花該趟時間。 */
+  /* tryRotate 是 zxing 最貴的選項，常規趟次關閉；完整性階段固定
+     補一趟旋轉搜尋，涵蓋 ROI 內直向／旋轉條碼。 */
   var baseOpts = { tryHarder: true, tryRotate: false, tryInvert: true, maxNumberOfSymbols: 32 };
   var fixedOpts = { tryHarder: true, tryRotate: false, tryInvert: true,
                     tryDownscale: false, binarizer: "FixedThreshold", maxNumberOfSymbols: 32 };
   var linearOpts = { tryHarder: true, tryRotate: false, tryInvert: true,
                      tryDownscale: false, formats: ["Linear-Codes"], maxNumberOfSymbols: 32 };
-  /* 旋轉升級趟用對比強化＋固定門檻＋tryRotate：實測旋轉 90° 全圖
-     144ms 讀齊 4 件，一般二值化旋轉趟 522ms 仍漏一維碼 */
+  /* 旋轉搜尋趟用一般二值化＋tryRotate（放大＋對比強化圖上跑）：
+     固定門檻實測會漏細條一維碼（料盤標籤 6 件只讀 3–4 件），
+     一般二值化在放大圖上可讀齊。 */
   var rotateOpts = { tryHarder: true, tryRotate: true, tryInvert: true,
-                     tryDownscale: false, binarizer: "FixedThreshold", maxNumberOfSymbols: 32 };
+                     maxNumberOfSymbols: 32 };
   var items = [];
   var passesRun = 0, truncated = false;
   var cvQrCount = 0, cvLinearCandidates = 0, cvLinearUnconfirmed = 0;
@@ -146072,18 +146167,22 @@ function runBarcodeFor(roiObj, crop, mapPoint, cropMat){
     var cx = pts.reduce(function(a, p){ return a + p.x; }, 0) / 4;
     var cy = pts.reduce(function(a, p){ return a + p.y; }, 0) / 4;
     var xs = pts.map(function(p){ return p.x; }), ys = pts.map(function(p){ return p.y; });
-    var diag = Math.hypot(Math.max.apply(null, xs) - Math.min.apply(null, xs),
-                          Math.max.apply(null, ys) - Math.min.apply(null, ys));
+    var bw = Math.max.apply(null, xs) - Math.min.apply(null, xs);
+    var bh = Math.max.apply(null, ys) - Math.min.apply(null, ys);
+    var diag = Math.hypot(bw, bh);
+    /* 去重＝同格式＋同內容＋位置接近；水平／垂直門檻分開，
+       上下堆疊或左右並排的同內容條碼不會被誤刪。 */
     for (var i = 0; i < items.length; i++){
       var it = items[i];
       if (it.format === format && it.text === text &&
-          Math.hypot(it.cx - cx, it.cy - cy) < Math.max(48, 0.4 * Math.min(it.diag, diag))){
+          Math.abs(it.cx - cx) < Math.max(24, 0.3 * Math.min(it.bw, bw)) &&
+          Math.abs(it.cy - cy) < Math.max(18, 0.5 * Math.min(it.bh, bh))){
         mergeEngine(it, engine);
         return it;
       }
     }
     var item = { format: format, text: text, pts: pts, cx: cx, cy: cy,
-                 diag: diag, engine: engine };
+                 diag: diag, bw: bw, bh: bh, engine: engine };
     items.push(item);
     return item;
   }
@@ -146107,17 +146206,47 @@ function runBarcodeFor(roiObj, crop, mapPoint, cropMat){
   }
   /* 一個階段 = 一次 zxing 解碼；make() 回傳 {data, ox, oy, scale}，
      data 為 OpenCV 前處理後的 ImageData，座標映射回檢測範圍 */
-  function tilePasses(tile, step, mode, opts, label){
-    return bcTileRects(crop.width, crop.height, tile, step).map(function(rc, i, all){
+  /* 分區逐區解碼：分區約 ROI 的 62%（上限 1280×900）重疊涵蓋，
+     每區放大到長邊約 1100px 再對比強化——細條碼在分區放大圖上
+     比全 ROI 原尺寸更容易讀出，不同大小／位置的一維碼都涵蓋。 */
+  function tilePasses(mode, opts, label){
+    var tw = Math.min(1280, Math.max(320, Math.round(crop.width * 0.62)));
+    var th = Math.min(900, Math.max(320, Math.round(crop.height * 0.62)));
+    tw = Math.min(tw, crop.width); th = Math.min(th, crop.height);
+    var f = Math.max(1, Math.min(2.2, 1100 / Math.max(tw, th)));
+    return bcTileRects2(crop.width, crop.height, tw, th).map(function(rc, i, all){
       return { label: label + " " + (i + 1) + "/" + all.length, opts: opts,
         make: function(){
           var tileMat = gray.roi(new cv.Rect(rc.x, rc.y, rc.w, rc.h)).clone();
-          var variant = bcGrayVariant(tileMat, mode);
+          var scaled = tileMat;
+          if (f > 1.01){
+            scaled = new cv.Mat();
+            cv.resize(tileMat, scaled,
+                      new cv.Size(Math.round(rc.w * f), Math.round(rc.h * f)),
+                      0, 0, cv.INTER_LINEAR);
+            tileMat.delete();
+          }
+          var variant = bcGrayVariant(scaled, mode);
           var data = cvImageDataFromGray(variant);
-          cvDeleteAll([tileMat, variant]);
-          return { data: data, ox: rc.x, oy: rc.y, scale: 1 };
+          cvDeleteAll([scaled, variant]);
+          return { data: data, ox: rc.x, oy: rc.y, scale: f };
         } };
     });
+  }
+  /* 全 ROI 縮放趟：放大（INTER_LINEAR）後再套前處理模式；
+     座標以 scale 映射回 ROI。 */
+  function scaledPass(f, mode, opts, label){
+    return { label: label, opts: opts, make: function(){
+      var scaled = new cv.Mat();
+      cv.resize(gray, scaled,
+                new cv.Size(Math.max(1, Math.round(gray.cols * f)),
+                            Math.max(1, Math.round(gray.rows * f))),
+                0, 0, cv.INTER_LINEAR);
+      var variant = bcGrayVariant(scaled, mode);
+      var data = cvImageDataFromGray(variant);
+      cvDeleteAll([scaled, variant]);
+      return { data: data, ox: 0, oy: 0, scale: f };
+    } };
   }
   /* 全圖 ImageData 依前處理模式快取重用：同一張灰階圖跑多種
      binarizer 不必重複轉換（全圖一次轉換約 35–55ms） */
@@ -146134,37 +146263,45 @@ function runBarcodeFor(roiObj, crop, mapPoint, cropMat){
     };
   }
   /* 常規三趟（對比強化固定門檻／固定門檻／一般二值化）依實測
-     命中率排序；三趟跑完已找到一維＋二維（或只找到一維）且無
-     預期件數未達時直接結束，不再跑分區重試（分區實測全為重複
-     結果）。分區只在讀不到、缺一維或未達預期件數時才跑。 */
+     命中率排序。之後一律跑完整性階段，不因已找到一維碼提前結束
+     （料盤標籤實測：常規趟只讀 3 件，放大＋對比與分區放大才讀齊
+     6 件）；只有預期件數已達才提前結束。 */
   var mainPasses = [
     { label: "ROI 範圍對比強化", opts: fixedOpts, make: fullPass("stretch") },
     { label: "ROI 範圍固定門檻", opts: fixedOpts, make: fullPass(null) },
     { label: "ROI 範圍", opts: baseOpts, make: fullPass(null) }
   ];
-  var rotatePass = { label: "ROI 範圍旋轉搜尋", opts: rotateOpts, make: fullPass("stretch") };
-  function extraPasses(){
+  /* 放大倍率：長邊放大到約 1850px（上限 2.5×）；ROI 本來就大時
+     不放大，改由分區涵蓋。 */
+  var scaleF = Math.max(1, Math.min(2.5, 1850 / Math.max(crop.width, crop.height)));
+  function completenessPasses(){
     var list = [];
-    if (crop.width > 1280 || crop.height > 1280){
-      list = list.concat(tilePasses(1280, 768, "invert", linearOpts, "反相分區"));
-      list = list.concat(tilePasses(768, 512, null, linearOpts, "小分區"));
-    } else {
-      list.push({ label: "反相", opts: linearOpts, make: fullPass("invert") });
+    if (scaleF >= 1.2){
+      list.push(scaledPass(scaleF, "stretch", baseOpts,
+                           "放大 " + scaleF.toFixed(1) + "× 對比強化"));
+      /* 第二放大趟只跑一維碼（解碼快、細條命中率高），
+         倍率與前處理都與上一趟不同，互補漏讀。 */
+      if (scaleF * 0.8 >= 1.15)
+        list.push(scaledPass(scaleF * 0.8, null, linearOpts,
+                             "放大 " + (scaleF * 0.8).toFixed(1) + "× 一維"));
     }
-    [0.5, 2].forEach(function(f){
-      if (crop.width * f < 200 || crop.width * f > 3600) return;
-      list.push({ label: "縮放 " + f + "×", opts: linearOpts,
-        make: function(){
-          var scaled = new cv.Mat();
-          cv.resize(gray, scaled,
-                    new cv.Size(Math.max(1, Math.round(gray.cols * f)),
-                                Math.max(1, Math.round(gray.rows * f))),
-                    0, 0, cv.INTER_LINEAR);
-          var data = cvImageDataFromGray(scaled);
-          scaled.delete();
-          return { data: data, ox: 0, oy: 0, scale: f };
-        } });
-    });
+    /* 中大型 ROI 放大倍率不足 1.75× 時，補一趟 1.75× 對比強化
+       一維解碼（全圖料盤實測可補齊上方標籤細條碼，約 +30ms）。 */
+    if (scaleF < 1.75 && Math.max(crop.width, crop.height) * 1.75 <= 3600)
+      list.push(scaledPass(1.75, "stretch", linearOpts, "放大 1.8× 一維"));
+    list = list.concat(tilePasses("stretch", baseOpts, "分區放大"));
+    list.push(scaleF >= 1.2
+      ? scaledPass(scaleF, "stretch", rotateOpts, "旋轉搜尋")
+      : { label: "旋轉搜尋", opts: rotateOpts, make: fullPass("stretch") });
+    return list;
+  }
+  /* 完整性階段後仍缺一維／未達預期／完全讀不到時的加強趟 */
+  function extraPasses(){
+    var list = [{ label: "反相", opts: linearOpts, make: fullPass("invert") }];
+    if (crop.width > 1600 || crop.height > 1600)
+      list.push(scaledPass(0.5, null, baseOpts, "縮小 0.5×"));
+    if (scaleF < 2.5 && Math.max(crop.width, crop.height) * 2.5 <= 3600)
+      list.push(scaledPass(2.5, "stretch", linearOpts, "放大 2.5× 一維"));
     return list;
   }
   function runPasses(passes, doneBefore, totalEstimate){
@@ -146192,38 +146329,25 @@ function runBarcodeFor(roiObj, crop, mapPoint, cropMat){
   setStatus("條碼辨識中…");
   setProgress(0.02);
   var cvLinear = [], cvSkipped = false;
-  /* 加速：zxing 先跑（全圖＋分區通常已讀齊）；OpenCV QR 分區偵測
-     較慢，只在 zxing 未讀到 QR 或未讀到一維碼、且未達預期件數時
-     補跑對應偵測，避免每次都跑滿 24 個分區步驟。 */
+  /* zxing 多階段先跑；OpenCV 只在未讀到 QR 或未讀到一維碼時補跑
+     對應偵測，避免每次都跑滿分區步驟。 */
+  var completeness = completenessPasses();
+  var totalPasses = mainPasses.length + completeness.length + 3;
   return ensureZxingWasm().then(function(){
-    return runPasses(mainPasses, 0, mainPasses.length);
+    return runPasses(mainPasses, 0, totalPasses);
   }).then(function(){
-    /* 適應式升級：常規三趟已找到一維碼（且無預期件數未達）就結束；
-       完全讀不到先補旋轉搜尋；缺一維或未達預期件數才跑分區與
-       反相／縮放加強，最後仍缺件再補旋轉搜尋。 */
+    /* 完整性階段一律跑（放大／分區／旋轉），不因已找到一維碼結束；
+       預期件數已達才跳過。 */
     if (satisfied()) return null;
-    var needMore = function(){
-      return !satisfied() &&
-        (items.length === 0 || !hasLinear() || expectCount !== null);
-    };
-    if (!needMore()) return null;
-    var chain = Promise.resolve();
-    /* 缺件先補旋轉搜尋（旋轉碼靠分區／反相也讀不到），再分區加強 */
-    chain = chain.then(function(){ return runPasses([rotatePass], 3, 6); });
-    chain = chain.then(function(){
-      if (!needMore()) return null;
-      if (crop.width > 1280 || crop.height > 1280){
-        var tiles = tilePasses(1280, 768, null, baseOpts, "分區");
-        return runPasses(tiles, 3, 3 + tiles.length);
-      }
-      return null;
-    }).then(function(){
-      if (!needMore()) return null;
-      var extra = extraPasses();
-      return runPasses(extra, 3, 3 + extra.length);
-    });
-    return chain;
+    return runPasses(completeness, mainPasses.length, totalPasses);
   }).then(function(){
+    if (satisfied()) return null;
+    if (items.length > 0 && hasLinear() && expectCount === null) return null;
+    var extra = extraPasses();
+    return runPasses(extra, mainPasses.length + completeness.length, totalPasses);
+  }).then(function(){
+    /* OpenCV 補強：未讀到 QR 時補 QR 偵測（黑底白碼），
+       未讀到一維時補一維候選交叉確認；兩者都已讀到才跳過。 */
     if (satisfied() || (hasQr() && hasLinear())){ cvSkipped = true; return null; }
     return runOpenCvBarcode(gray, t0 + DEADLINE_MS, expectCount,
       { qr: !hasQr(), linear: !hasLinear() }).then(function(cvRes){
@@ -147793,7 +147917,8 @@ function runTemplateFor(roiObj, crop, mapPoint, cropMat){
       { type:"poly", pts: corners, fs: annFontSize(), label: "相似度 " + m.score.toFixed(3),
         labelX: Math.min.apply(null, corners.map(function(p){ return p.x; })),
         labelY: Math.min.apply(null, corners.map(function(p){ return p.y; })) },
-      { type:"cross", x: cx, y: cy, r: Math.max(14, template.w * 0.09) }
+      { type:"axes", x: cx, y: cy, angle: totalAngle, fs: annFontSize(),
+        len: Math.max(44, Math.min(160, Math.min(template.w, template.h) * 0.42)) }
     ];
     var html = '<dl class="kv">' +
       "<dt>中心 X</dt><dd>" + cx.toFixed(1) + " px</dd>" +
@@ -148273,5 +148398,36 @@ function loadTestImage(auto){
   else
     loadTestImage(true);
 })();
-</script></body>
+</script><!-- 鑫堡線上客服小機器人：<script src="robot-loader.js"></script>（相對路徑旁無此檔，改載入同一支載入器的絕對來源） -->
+<script src="https://austincetus-maker.github.io/cetustool/robot-loader.js"></script>
+<script>
+/* 機器人預設貼左下/右下 bottom:24px 會遮住底部常駐列（拍照/上傳照片/檢測執行），
+   只調整位置：等 host 出現後在其 Shadow DOM 注入覆寫樣式，抬到常駐列上方。 */
+(function(){
+  var tries = 0;
+  var timer = setInterval(function(){
+    tries++;
+    var botHost = document.getElementById("robot-widget-host");
+    var chatHost = document.querySelector("[data-aoi-chat]");
+    var botRoot = botHost && botHost.shadowRoot;
+    var chatRoot = chatHost && chatHost.shadowRoot;
+    if (botRoot && !botRoot.querySelector("style[data-cv168-robot-pos]")){
+      var st = document.createElement("style");
+      st.setAttribute("data-cv168-robot-pos","1");
+      st.textContent = ".wrap{right:14px!important;left:auto!important;bottom:calc(92px + env(safe-area-inset-bottom,0px))!important}" +
+        "@media(max-height:560px){.wrap{bottom:calc(84px + env(safe-area-inset-bottom,0px))!important}.bot{width:64px!important;height:64px!important}}";
+      botRoot.appendChild(st);
+    }
+    if (chatRoot && !chatRoot.querySelector("style[data-cv168-robot-pos]")){
+      var st2 = document.createElement("style");
+      st2.setAttribute("data-cv168-robot-pos","1");
+      st2.textContent = ".w.nolaunch .panel{bottom:calc(92px + env(safe-area-inset-bottom,0px))!important}" +
+        "@media(max-width:575px){.panel{inset:0 0 calc(84px + env(safe-area-inset-bottom,0px)) 0!important;height:auto!important}}";
+      chatRoot.appendChild(st2);
+    }
+    if ((botRoot && chatRoot) || tries > 120) clearInterval(timer);
+  }, 500);
+})();
+</script>
+</body>
 </html>
