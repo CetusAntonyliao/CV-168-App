@@ -143509,12 +143509,21 @@ function setSideView(view){
 }
 /* 切換後若該功能欄不在可視範圍（手機在照片下方／頁面已捲動），
    捲到欄位頂部（避開常駐欄高度）讓切換結果看得到；已可見則不捲。 */
+/* 常駐頂列（步驟列＋頂列整排 sticky）實際高度：捲動定位必須避開，
+   否則圖面/欄位上緣會被頂列遮住（ModelFinder 放大時 Cetus 上緣被切）。 */
+function stickyTopHeight(){
+  var bar = document.querySelector(".topSticky");
+  return bar ? bar.offsetHeight : 0;
+}
+function bottomBarHeight(){
+  var bar = document.querySelector(".bottomBar");
+  return bar ? bar.offsetHeight : 0;
+}
 function scrollSidePanelIntoView(){
   var el = sideView === "roi" ? $("sideRoiPanel")
          : sideView === "tool" ? $("sideToolPanel") : $("resultBox");
   if (!el) return;
-  var bar = document.querySelector(".runBar");
-  var barH = bar ? bar.offsetHeight + 18 : 0;
+  var barH = stickyTopHeight() + 10;
   var top = el.getBoundingClientRect().top;
   if (top >= barH && top <= window.innerHeight - 120) return;
   /* 立即捲到欄位（不用 smooth 動畫），點步驟後馬上看到切換結果 */
@@ -143524,9 +143533,12 @@ function scrollSidePanelIntoView(){
 function scrollStageIntoView(){
   var el = $("stageWrap");
   if (!el) return;
+  /* 圖面頂部對齊常駐頂列下緣，整張圖不被頂列遮住 */
+  var need = stickyTopHeight() + 8;
   var top = el.getBoundingClientRect().top;
-  if (top >= 56 && top <= window.innerHeight - 160) return;
-  window.scrollTo({ top: Math.max(0, window.scrollY + top - 64), behavior: "auto" });
+  if (top >= need && top <= window.innerHeight - 160) return;
+  window.scrollTo({ top: Math.max(0, window.scrollY + top - need),
+                    behavior: "auto" });
 }
 document.querySelectorAll("#stepBar .step").forEach(function(btn){
   btn.addEventListener("click", function(){
@@ -145417,8 +145429,13 @@ function resetView(){
   viewZoom = 1; viewTx = 0; viewTy = 0;
   syncStageWrapHeight(); applyView();
 }
-/* 檢測完成：圖面放大到執行 ROI 的聯集範圍置中顯示（綠色標註一起放大），
-   使用者仍可拖曳／縮放，雙擊回復整圖。ROI 已接近全圖時維持整圖。 */
+/* 檢測完成／結果切換指定工具：圖面放大到 ROI（聯集）範圍完整顯示，
+   綠色標註與中心十字箭頭一起在可見範圍內，不被切到。
+   fit 同時受寬與高限制，並扣除常駐頂列與底部常駐列佔高：
+   可見高 = min(圖面容器高, 視窗高 − 頂列 − 底列 − 邊距)，
+   ROI 置中於可見區（容器比可見區高時中心上移，如手機橫向/矮視窗）。
+   bbox 先外擴邊距容納標註文字（多在框上方）與控制點。
+   使用者仍可拖曳／縮放，雙擊回復整圖。 */
 function zoomToRois(list){
   var fit = viewFitSize();
   if (!fit || !list || !list.length) return;
@@ -145430,13 +145447,20 @@ function zoomToRois(list){
     });
   });
   if (!(x1 > x0) || !(y1 > y0)) return;
+  var padX = (x1 - x0) * 0.04 + 28, padY = (y1 - y0) * 0.07 + 44;
+  x0 -= padX; x1 += padX; y0 -= padY; y1 += padY;
   var scale = fit.w / imgCanvas.width;
-  var zoom = Math.min(fit.wrapW / ((x1 - x0) * scale * 1.06),
-                      fit.wrapH / ((y1 - y0) * scale * 1.06));
-  zoom = Math.max(1, Math.min(VIEW_ZOOM_MAX, zoom));
+  var availH = Math.min(fit.wrapH,
+    Math.max(160, window.innerHeight - stickyTopHeight() -
+                  bottomBarHeight() - 24));
+  var zoom = Math.min(fit.wrapW / ((x1 - x0) * scale * 1.04),
+                      availH / ((y1 - y0) * scale * 1.04));
+  zoom = Math.max(VIEW_ZOOM_MIN, Math.min(VIEW_ZOOM_MAX, zoom));
   viewZoom = zoom;
   viewTx = -(((x0 + x1) / 2) - imgCanvas.width / 2) * scale * zoom;
-  viewTy = -(((y0 + y1) / 2) - imgCanvas.height / 2) * scale * zoom;
+  /* ROI 中心對齊可見區中心：容器高於可見區時往上移半個差值 */
+  viewTy = -(((y0 + y1) / 2) - imgCanvas.height / 2) * scale * zoom +
+           (availH - fit.wrapH) / 2;
   syncStageWrapHeight(); applyView();
 }
 /* 以螢幕點 (clientX,clientY) 為中心縮放：該點下的圖片位置保持不動。
