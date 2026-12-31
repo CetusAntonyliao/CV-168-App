@@ -380,10 +380,19 @@
     #btnDemoRun{flex:1 1 auto;font-size:13.5px;padding:6px 8px;min-height:42px}
   }
   .pb-safe{padding-bottom:calc(10px + env(safe-area-inset-bottom,0px))}
+
+  /* ===== 頂列整排常駐：步驟列＋頂列（徽章/LOGO/載入範例圖檢測/設定輪廓模板/狀態列）
+     包在同一 sticky 容器，捲動時整排固定在畫面頂部、不捲走、不互相遮住；
+     容器在文件流內佔位，內容不被遮擋。直向/橫向/桌面皆成立。 ===== */
+  .topSticky{position:sticky;top:0;z-index:70;background:var(--bg);
+    padding-top:6px;margin-bottom:10px}
+  .topSticky .stepBar{position:static;margin-bottom:6px;padding:0}
+  .topSticky .runBar{position:static;top:auto;margin-bottom:0}
 </style>
 </head>
 <body>
 <div class="wrap">
+  <div class="topSticky">
   <nav class="stepBar" id="stepBar" aria-label="操作步驟（可點選切換）">
     <button type="button" class="step active" data-step="1" data-view="roi" aria-current="step"><span class="no">1</span>檢測範圍設定</button>
     <button type="button" class="step" data-step="2" data-view="tool"><span class="no">2</span>工具設定</button>
@@ -400,6 +409,7 @@
       <div class="statusLine" id="statusLine" aria-live="polite"></div>
     </div>
   </nav>
+  </div>
 
   <div class="layout">
     <section class="card">
@@ -515,10 +525,12 @@
                 <option value="180" selected>±180°（全方向）</option>
               </select></div>
             <div class="field"><label for="tplThr">相似度門檻 <span class="sub">0–1</span></label>
-              <input type="number" id="tplThr" min="0" max="1" step="0.05" value="0.50" inputmode="decimal" /></div>
+              <input type="number" id="tplThr" min="0" max="1" step="0.05" value="0.70" inputmode="decimal" /></div>
           </div>
           <div class="field"><label for="tplThrRange">相似度門檻滑桿</label>
-            <input type="range" id="tplThrRange" min="0" max="1" step="0.01" value="0.5" aria-label="相似度門檻滑桿" /></div>
+            <input type="range" id="tplThrRange" min="0" max="1" step="0.01" value="0.7" aria-label="相似度門檻滑桿" /></div>
+          <div class="field"><label for="tplMax">最大個數 <span class="sub">多個計數上限（1–50）</span></label>
+            <input type="number" id="tplMax" min="1" max="50" step="1" value="20" inputmode="numeric" /></div>
           </div>
 
         <!-- Blob settings -->
@@ -143387,7 +143399,7 @@ function defaultParams(){
   return { bcCount: "", bcExpect: "",
     ocrLang: { eng: true, digits: true, symbols: true, chi_tra: false, chi_sim: false },
     ocrPre: "gray", ocrExpect: "",
-    tplAngle: "180", tplThr: "0.50", template: null,
+    tplAngle: "180", tplThr: "0.70", tplMax: "20", template: null,
     blobPolarity: "bright", blobThrMode: "auto", blobThr: "128",
     blobAreaMin: "10", blobAreaMax: "0", blobCount: "" };
 }
@@ -144907,7 +144919,8 @@ function syncRoiPanel(){
   $("tplAngle").value = r.params.tplAngle;
   $("tplThr").value = r.params.tplThr;
   var tplThrNum = parseFloat(r.params.tplThr);
-  $("tplThrRange").value = isNaN(tplThrNum) ? 0.5 : Math.max(0, Math.min(1, tplThrNum));
+  $("tplThrRange").value = isNaN(tplThrNum) ? 0.7 : Math.max(0, Math.min(1, tplThrNum));
+  $("tplMax").value = r.params.tplMax == null ? "20" : r.params.tplMax;
   $("blobPolarity").value = r.params.blobPolarity || "bright";
   $("blobThrMode").value = r.params.blobThrMode || "auto";
   $("blobThr").value = r.params.blobThr == null ? "128" : r.params.blobThr;
@@ -145074,7 +145087,7 @@ $("roiAngle").addEventListener("input", function(){
 });
 $("roiAngle").addEventListener("change", syncGeomInputs);
 [["bcCount","bcCount"],["bcExpect","bcExpect"],["ocrPre","ocrPre"],
- ["ocrExpect","ocrExpect"],["tplAngle","tplAngle"],["tplThr","tplThr"],
+ ["ocrExpect","ocrExpect"],["tplAngle","tplAngle"],["tplThr","tplThr"],["tplMax","tplMax"],
  ["blobPolarity","blobPolarity"],["blobThrMode","blobThrMode"],
  ["blobThr","blobThr"],["blobAreaMin","blobAreaMin"],
  ["blobAreaMax","blobAreaMax"],["blobCount","blobCount"]]
@@ -146164,8 +146177,23 @@ function runBarcodeFor(roiObj, crop, mapPoint, cropMat){
       return null;
     }
     var pts = cropPts.slice(0, 4).map(function(p){ return mapPoint(p); });
-    var cx = pts.reduce(function(a, p){ return a + p.x; }, 0) / 4;
-    var cy = pts.reduce(function(a, p){ return a + p.y; }, 0) / 4;
+    return addItemImage(format, text, pts, engine);
+  }
+  /* 原圖座標版：中心須落在 ROI（旋轉矩形）內才計入，供原圖像素趟次用 */
+  function addItemImage(format, text, pts, engine){
+    if (!text || !pts || pts.length < 4) return null;
+    pts = pts.slice(0, 4);
+    var cx0 = pts.reduce(function(a, p){ return a + p.x; }, 0) / 4;
+    var cy0 = pts.reduce(function(a, p){ return a + p.y; }, 0) / 4;
+    var local = roiImageToLocal(roiObj, { x: cx0, y: cy0 });
+    if (Math.abs(local.x) > roiObj.w / 2 + 4 ||
+        Math.abs(local.y) > roiObj.h / 2 + 4){
+      var okey2 = format + "|" + text + "|" +
+        Math.round(cx0 / 40) + "," + Math.round(cy0 / 40);
+      if (!outsideKeys[okey2]){ outsideKeys[okey2] = 1; outsideExcluded++; }
+      return null;
+    }
+    var cx = cx0, cy = cy0;
     var xs = pts.map(function(p){ return p.x; }), ys = pts.map(function(p){ return p.y; });
     var bw = Math.max.apply(null, xs) - Math.min.apply(null, xs);
     var bh = Math.max.apply(null, ys) - Math.min.apply(null, ys);
@@ -146304,6 +146332,88 @@ function runBarcodeFor(roiObj, crop, mapPoint, cropMat){
       list.push(scaledPass(2.5, "stretch", linearOpts, "放大 2.5× 一維"));
     return list;
   }
+  /* 原圖像素趟次：ROI 有旋轉角時，deskew 旋轉校正的雙線性插值會把
+     約 1px 的細條 Code128 抹糊而漏解（料盤標籤 -2.9° 實測漏 MPN）。
+     另以 ROI 外接矩形直接裁原圖灰階（不經旋轉重採樣、保留原始像素）
+     放大＋對比強化解碼，座標映射回原圖、中心在 ROI 內才計入。 */
+  var aaGray = null, aaX0 = 0, aaY0 = 0, aaW = 0, aaH = 0;
+  function aaPasses(){
+    if (!roiObj.angle || Math.abs(roiObj.angle) < 0.05 || !imgCanvas) return [];
+    var corners = roiCorners(roiObj);
+    var xs = corners.map(function(p){ return p.x; });
+    var ys = corners.map(function(p){ return p.y; });
+    aaX0 = Math.max(0, Math.floor(Math.min.apply(null, xs)));
+    aaY0 = Math.max(0, Math.floor(Math.min.apply(null, ys)));
+    var x1 = Math.min(imgCanvas.width, Math.ceil(Math.max.apply(null, xs)));
+    var y1 = Math.min(imgCanvas.height, Math.ceil(Math.max.apply(null, ys)));
+    aaW = x1 - aaX0; aaH = y1 - aaY0;
+    if (aaW < 40 || aaH < 40) return [];
+    aaGray = imgGrayMat().roi(new cv.Rect(aaX0, aaY0, aaW, aaH)).clone();
+    function addFoundAA(found, ox, oy, scale){
+      (found || []).forEach(function(r){
+        if (!r.isValid || !r.text) return;
+        var pts = [r.position.topLeft, r.position.topRight,
+                   r.position.bottomRight, r.position.bottomLeft]
+          .map(function(pt){ return { x: aaX0 + ox + pt.x / scale,
+                                      y: aaY0 + oy + pt.y / scale }; });
+        addItemImage(bcNormFormat(r.format), r.text, pts, "zxing");
+      });
+    }
+    function aaScaled(f, mode, opts, label){
+      return { label: label, opts: opts, addFound: addFoundAA, make: function(){
+        var scaled = new cv.Mat();
+        cv.resize(aaGray, scaled,
+                  new cv.Size(Math.max(1, Math.round(aaW * f)),
+                              Math.max(1, Math.round(aaH * f))),
+                  0, 0, cv.INTER_LINEAR);
+        var variant = bcGrayVariant(scaled, mode);
+        var data = cvImageDataFromGray(variant);
+        cvDeleteAll([scaled, variant]);
+        return { data: data, ox: 0, oy: 0, scale: f };
+      } };
+    }
+    var list = [];
+    var f = Math.max(1, Math.min(2.5, 1850 / Math.max(aaW, aaH)));
+    if (f >= 1.15){
+      list.push(aaScaled(f, "stretch", baseOpts,
+                         "原圖像素放大 " + f.toFixed(1) + "× 對比強化"));
+      if (f * 0.8 >= 1.1)
+        list.push(aaScaled(f * 0.8, null, linearOpts,
+                           "原圖像素放大 " + (f * 0.8).toFixed(1) + "× 一維"));
+    } else {
+      list.push({ label: "原圖像素", opts: baseOpts, addFound: addFoundAA,
+        make: function(){
+          var variant = bcGrayVariant(aaGray, "stretch");
+          var data = cvImageDataFromGray(variant);
+          variant.delete();
+          return { data: data, ox: 0, oy: 0, scale: 1 };
+        } });
+    }
+    /* 原圖像素分區放大（同完整性分區規格，座標加外接矩形偏移） */
+    var tw = Math.min(1280, Math.max(320, Math.round(aaW * 0.62)));
+    var th = Math.min(900, Math.max(320, Math.round(aaH * 0.62)));
+    tw = Math.min(tw, aaW); th = Math.min(th, aaH);
+    var tf = Math.max(1, Math.min(2.2, 1100 / Math.max(tw, th)));
+    bcTileRects2(aaW, aaH, tw, th).forEach(function(rc, i, all){
+      list.push({ label: "原圖像素分區 " + (i + 1) + "/" + all.length,
+        opts: baseOpts, addFound: addFoundAA, make: function(){
+          var tileMat = aaGray.roi(new cv.Rect(rc.x, rc.y, rc.w, rc.h)).clone();
+          var scaled = tileMat;
+          if (tf > 1.01){
+            scaled = new cv.Mat();
+            cv.resize(tileMat, scaled,
+                      new cv.Size(Math.round(rc.w * tf), Math.round(rc.h * tf)),
+                      0, 0, cv.INTER_LINEAR);
+            tileMat.delete();
+          }
+          var variant = bcGrayVariant(scaled, "stretch");
+          var data = cvImageDataFromGray(variant);
+          cvDeleteAll([scaled, variant]);
+          return { data: data, ox: rc.x, oy: rc.y, scale: tf };
+        } });
+    });
+    return list;
+  }
   function runPasses(passes, doneBefore, totalEstimate){
     var idx = 0;
     function next(){
@@ -146319,7 +146429,8 @@ function runBarcodeFor(roiObj, crop, mapPoint, cropMat){
         var job = pass.make();
         return ZXingWASM.readBarcodesFromImageData(job.data, pass.opts).then(function(found){
           passesRun++;
-          addFound(found, job.ox, job.oy, job.scale);
+          if (pass.addFound) pass.addFound(found, job.ox, job.oy, job.scale);
+          else addFound(found, job.ox, job.oy, job.scale);
         });
       }).then(next);
     }
@@ -146340,6 +146451,14 @@ function runBarcodeFor(roiObj, crop, mapPoint, cropMat){
        預期件數已達才跳過。 */
     if (satisfied()) return null;
     return runPasses(completeness, mainPasses.length, totalPasses);
+  }).then(function(){
+    /* 原圖像素趟次一律補跑（ROI 有角度時）：deskew 插值漏解的細條碼
+       在原圖像素上可讀出；預期件數已達才跳過。 */
+    if (satisfied()) return null;
+    var aa = aaPasses();
+    if (!aa.length) return null;
+    return runPasses(aa, mainPasses.length + completeness.length,
+                     totalPasses + aa.length);
   }).then(function(){
     if (satisfied()) return null;
     if (items.length > 0 && hasLinear() && expectCount === null) return null;
@@ -146371,6 +146490,7 @@ function runBarcodeFor(roiObj, crop, mapPoint, cropMat){
       }
     });
     gray.delete();
+    if (aaGray){ aaGray.delete(); aaGray = null; }
     setProgress(null);
     var ms = Math.round(performance.now() - t0);
     items.sort(function(a, b){
@@ -146434,6 +146554,7 @@ function runBarcodeFor(roiObj, crop, mapPoint, cropMat){
       }) };
   }).catch(function(err){
     try { gray.delete(); } catch (e){}
+    try { if (aaGray) aaGray.delete(); } catch (e){}
     setProgress(null);
     var msg = err && err.message ? err.message : String(err);
     if (/階段/.test(msg)) throw err;
@@ -147720,13 +147841,31 @@ function templateGray(tplCanvas){
   }
   return tplGrayCache.gray;
 }
-function matchTemplateCv(searchMat, tplCanvas, angleRange){
+function matchTemplateCv(searchMat, tplCanvas, angleRange, masks){
   var cv = cvModule;
   var searchGray = cvGrayFromRgba(searchMat);
   var tplGray = templateGray(tplCanvas);
   var sw = searchGray.cols, sh = searchGray.rows;
   var tw = tplGray.cols, th = tplGray.rows;
   var tplMean = cv.mean(tplGray)[0];
+  /* 多個計數：已找到的實例以模板平均灰階遮罩後再搜下一個，
+     同一實例的鄰近峰值不會重複計數（遮罩縮至模板 85% 避免
+     蓋掉緊鄰的另一實例）。 */
+  if (masks && masks.length){
+    masks.forEach(function(mk){
+      var rad = mk.angle * Math.PI / 180, mc = Math.cos(rad), ms = Math.sin(rad);
+      var hw = tw * 0.425, hh = th * 0.425;
+      var pts = [[-hw,-hh],[hw,-hh],[hw,hh],[-hw,hh]].map(function(q){
+        return new cv.Point(Math.round(mk.cx + q[0] * mc - q[1] * ms),
+                            Math.round(mk.cy + q[0] * ms + q[1] * mc));
+      });
+      var poly = cv.matFromArray(4, 1, cv.CV_32SC2,
+        pts.reduce(function(a, q){ return a.concat([q.x, q.y]); }, []));
+      var polys = new cv.MatVector(); polys.push_back(poly);
+      cv.fillPoly(searchGray, polys, new cv.Scalar(tplMean));
+      poly.delete(); polys.delete();
+    });
+  }
   var maxScale = Math.min(1, 900 / Math.max(sw, sh));
   var s = Math.min(1, 220 / Math.max(sw, sh));
   s = Math.max(s, Math.min(1, 24 / Math.max(1, Math.min(tw, th))));
@@ -147884,7 +148023,7 @@ function runTemplateFor(roiObj, crop, mapPoint, cropMat){
   var angleRange = parseInt(roiObj.params.tplAngle, 10);
   if (isNaN(angleRange)) angleRange = 180;
   var thr = parseFloat(roiObj.params.tplThr);
-  if (isNaN(thr)) thr = 0.5;
+  if (isNaN(thr)) thr = 0.7;
   if (template.w > crop.width || template.h > crop.height)
     return Promise.reject(new Error("「" + roiObj.name + "」模板（" +
       template.w + "×" + template.h + "）大於 ROI（" + crop.width + "×" +
@@ -147892,54 +148031,98 @@ function runTemplateFor(roiObj, crop, mapPoint, cropMat){
   setStatus("定位搜尋中…");
   return new Promise(function(resolve){ setTimeout(resolve, 30); }).then(function(){
     var t0 = performance.now();
-    var m = matchTemplateCv(cropMat, template.canvas, angleRange);
+    /* 多個計數：找到一個就遮罩該實例再搜下一個，直到最佳相似度
+       低於門檻或達最大個數；中心太接近已找到者視為同一實例不重複計。 */
+    var maxCount = parseInt(roiObj.params.tplMax, 10);
+    if (isNaN(maxCount) || maxCount < 1) maxCount = 20;
+    maxCount = Math.min(50, maxCount);
+    var matches = [], masks = [], bestOverall = null;
+    while (matches.length < maxCount){
+      var mm2 = matchTemplateCv(cropMat, template.canvas, angleRange, masks);
+      if (!bestOverall) bestOverall = mm2;
+      if (!mm2 || mm2.score < thr) break;
+      var dup = matches.some(function(q){
+        return Math.hypot(q.cx - mm2.cx, q.cy - mm2.cy) <
+               0.5 * Math.min(template.w, template.h);
+      });
+      masks.push(mm2);
+      if (!dup) matches.push(mm2);
+      if (masks.length > maxCount + 10) break;
+    }
     var ms = Math.round(performance.now() - t0);
-    var center = mapPoint({ x: m.cx, y: m.cy });
-    var cx = center.x, cy = center.y;
-    var totalAngle = normAngle(roiObj.angle + m.angle);
-    var rad = totalAngle * Math.PI / 180, cos = Math.cos(rad), sin = Math.sin(rad);
-    var hw = template.w / 2, hh = template.h / 2;
-    var corners = [[-hw,-hh],[hw,-hh],[hw,hh],[-hw,hh]].map(function(p){
-      return { x: cx + p[0] * cos - p[1] * sin, y: cy + p[0] * sin + p[1] * cos };
-    });
+    var m = matches[0] || bestOverall;
+    function describe(mm2, idx){
+      var center = mapPoint({ x: mm2.cx, y: mm2.cy });
+      var totalAngle = normAngle(roiObj.angle + mm2.angle);
+      var rad = totalAngle * Math.PI / 180, cos = Math.cos(rad), sin = Math.sin(rad);
+      var hw = template.w / 2, hh = template.h / 2;
+      var corners = [[-hw,-hh],[hw,-hh],[hw,hh],[-hw,hh]].map(function(q){
+        return { x: center.x + q[0] * cos - q[1] * sin,
+                 y: center.y + q[0] * sin + q[1] * cos };
+      });
+      return { idx: idx, cx: center.x, cy: center.y, totalAngle: totalAngle,
+               innerAngle: mm2.angle, score: mm2.score, corners: corners };
+    }
+    var foundList = matches.map(function(mm2, i){ return describe(mm2, i + 1); });
     var verdict, note = "";
-    if (m.score >= thr) verdict = "OK";
-    else if (m.score >= 0.3){
+    if (foundList.length) verdict = "OK";
+    else if (m && m.score >= 0.3){
       verdict = "NG";
       note = "最佳相似度 " + m.score.toFixed(3) + " 低於門檻 " + thr.toFixed(2) +
              "，圖上位置僅供參考。請確認倍率、光線與角度範圍。";
+      foundList = [describe(m, 1)];
     } else {
       verdict = "NONE";
-      note = "沒有找到可信的模板位置（最佳相似度僅 " + m.score.toFixed(3) +
+      note = "沒有找到可信的模板位置（最佳相似度僅 " +
+             (m ? m.score.toFixed(3) : "—") +
              "）。請確認模板與檢測圖同倍率、角度範圍足夠。";
     }
-    var ann = verdict === "NONE" ? [] : [
-      { type:"poly", pts: corners, fs: annFontSize(), label: "相似度 " + m.score.toFixed(3),
-        labelX: Math.min.apply(null, corners.map(function(p){ return p.x; })),
-        labelY: Math.min.apply(null, corners.map(function(p){ return p.y; })) },
-      { type:"axes", x: cx, y: cy, angle: totalAngle, fs: annFontSize(),
-        len: Math.max(44, Math.min(160, Math.min(template.w, template.h) * 0.42)) }
-    ];
-    var html = '<dl class="kv">' +
-      "<dt>中心 X</dt><dd>" + cx.toFixed(1) + " px</dd>" +
-      "<dt>中心 Y</dt><dd>" + cy.toFixed(1) + " px</dd>" +
-      "<dt>角度</dt><dd>" + fmtAngle(totalAngle) + "（原圖方向，順時針為正；ROI 內 " +
-        fmtAngle(m.angle) + "）</dd>" +
-      "<dt>相似度</dt><dd>" + m.score.toFixed(3) + "（門檻 " + thr.toFixed(2) + "）</dd></dl>" +
-      (note ? '<div class="hint">' + esc(note) + "</div>" : "");
+    var ann = [];
+    if (verdict !== "NONE") foundList.forEach(function(f){
+      ann.push({ type:"poly", pts: f.corners, fs: annFontSize(),
+        label: "#" + f.idx + " 相似度 " + f.score.toFixed(3),
+        labelX: Math.min.apply(null, f.corners.map(function(q){ return q.x; })),
+        labelY: Math.min.apply(null, f.corners.map(function(q){ return q.y; })) });
+      ann.push({ type:"axes", x: f.cx, y: f.cy, angle: f.totalAngle,
+        fs: annFontSize(),
+        len: Math.max(44, Math.min(160, Math.min(template.w, template.h) * 0.42)) });
+    });
+    var count = verdict === "OK" ? foundList.length : 0;
+    var html = '<dl class="kv"><dt>找到個數</dt><dd>' + count +
+      " 個（門檻 " + thr.toFixed(2) + "、最大 " + maxCount + "）</dd></dl>";
+    if (verdict !== "NONE"){
+      html += "<table><thead><tr><th>#</th><th>中心 X</th><th>中心 Y</th>" +
+        "<th>角度</th><th>相似度</th></tr></thead><tbody>" +
+        foundList.map(function(f){
+          return "<tr><td>" + f.idx + '</td><td class="mono">' + f.cx.toFixed(1) +
+            '</td><td class="mono">' + f.cy.toFixed(1) + '</td><td class="mono">' +
+            fmtAngle(f.totalAngle) + '</td><td class="mono">' +
+            f.score.toFixed(3) + "</td></tr>";
+        }).join("") + "</tbody></table>" +
+        '<div class="hint">角度為原圖方向（順時針為正）；圖上每個實例以中心十字＋多箭頭標示，主箭頭指向 0°。</div>';
+    }
+    html += note ? '<div class="hint">' + esc(note) + "</div>" : "";
     return { verdict: verdict, ms: ms, html: html, ann: ann,
       note: note, hintHtml: "",
-      evalLines: ["中心 X：" + cx.toFixed(1) + " px",
-        "中心 Y：" + cy.toFixed(1) + " px",
-        "角度：" + fmtAngle(totalAngle) + "（原圖方向，順時針為正；ROI 內 " +
-          fmtAngle(m.angle) + "）",
-        "相似度：" + m.score.toFixed(3) + "（門檻 " + thr.toFixed(2) + "）"],
-      found: verdict === "NONE" ? [] : [{ kind: "template",
-        text: "相似度 " + m.score.toFixed(3), pts: corners,
-        cx: cx, cy: cy, w: template.w, h: template.h, angle: totalAngle,
-        score: m.score, thr: thr, innerAngle: m.angle, ann: ann }],
-      copyText: "中心X=" + cx.toFixed(1) + "px\t中心Y=" + cy.toFixed(1) +
-                "px\t角度=" + totalAngle.toFixed(1) + "°\t相似度=" + m.score.toFixed(3) };
+      evalLines: ["找到個數：" + count + " 個"].concat(
+        verdict === "NONE" ? [] : foundList.map(function(f){
+          return "#" + f.idx + " 中心 (" + f.cx.toFixed(1) + ", " +
+            f.cy.toFixed(1) + ") px、角度 " + fmtAngle(f.totalAngle) +
+            "、相似度 " + f.score.toFixed(3);
+        })),
+      found: verdict === "NONE" ? [] : foundList.map(function(f){
+        return { kind: "template",
+          text: "#" + f.idx + " 相似度 " + f.score.toFixed(3), pts: f.corners,
+          cx: f.cx, cy: f.cy, w: template.w, h: template.h,
+          angle: f.totalAngle, score: f.score, thr: thr,
+          innerAngle: f.innerAngle, ann: ann };
+      }),
+      copyText: "找到個數=" + count + (verdict === "NONE" ? "" :
+        "\n" + foundList.map(function(f){
+          return "#" + f.idx + "\t中心X=" + f.cx.toFixed(1) + "px\t中心Y=" +
+            f.cy.toFixed(1) + "px\t角度=" + f.totalAngle.toFixed(1) +
+            "°\t相似度=" + f.score.toFixed(3);
+        }).join("\n")) };
   });
 }
 
